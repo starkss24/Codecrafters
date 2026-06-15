@@ -53,6 +53,10 @@ int main() {
         if (command == "exit") {
             break;
         }
+        else if (command == "pwd") {
+    std::cout << std::filesystem::current_path().string()
+              << std::endl;
+}
         else if (command == "echo") {
             std::string output;
             std::getline(parser, output);
