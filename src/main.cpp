@@ -54,9 +54,9 @@ int main() {
             break;
         }
         else if (command == "pwd") {
-    std::cout << std::filesystem::current_path().string()
-              << std::endl;
-}
+            std::cout << std::filesystem::current_path().string()
+                      << std::endl;
+        }
         else if (command == "echo") {
             std::string output;
             std::getline(parser, output);
@@ -73,7 +73,8 @@ int main() {
 
             if (target == "echo" ||
                 target == "exit" ||
-                target == "type") {
+                target == "type" ||
+                target == "pwd") {
 
                 std::cout << target
                           << " is a shell builtin"
