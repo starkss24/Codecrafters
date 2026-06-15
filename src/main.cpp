@@ -3,70 +3,128 @@
 #include <filesystem>
 #include <cstdlib>
 #include <sstream>
+#include <vector>
+#include <unistd.h>
+#include <sys/wait.h>
+
+std::string findExecutable(const std::string& command) {
+    const char* pathEnv = std::getenv("PATH");
+
+    if (!pathEnv) {
+        return "";
+    }
+
+    std::stringstream ss(pathEnv);
+    std::string dir;
+
+    while (std::getline(ss, dir, ':')) {
+        std::filesystem::path fullPath =
+            std::filesystem::path(dir) / command;
+
+        if (std::filesystem::exists(fullPath)) {
+            auto perms = std::filesystem::status(fullPath).permissions();
+
+            if ((perms & std::filesystem::perms::owner_exec) != std::filesystem::perms::none ||
+                (perms & std::filesystem::perms::group_exec) != std::filesystem::perms::none ||
+                (perms & std::filesystem::perms::others_exec) != std::filesystem::perms::none) {
+                return fullPath.string();
+            }
+        }
+    }
+
+    return "";
+}
 
 int main() {
-  std::cout << std::unitbuf;
-  std::cerr << std::unitbuf;
+    std::cout << std::unitbuf;
+    std::cerr << std::unitbuf;
 
-  while (true) {
-    std::cout << "$ ";
+    while (true) {
+        std::cout << "$ ";
 
-    std::string input;
-    std::getline(std::cin, input);
+        std::string input;
+        std::getline(std::cin, input);
 
-    if (input == "exit") {
-      break;
-    }
-    else if (input.substr(0, 5) == "echo ") {
-      std::cout << input.substr(5) << std::endl;
-    }
-    else if (input.substr(0, 5) == "type ") {
-      std::string command = input.substr(5);
+        std::stringstream parser(input);
 
-      // Check builtins first
-      if (command == "echo" ||
-          command == "exit" ||
-          command == "type") {
-        std::cout << command << " is a shell builtin" << std::endl;
-      }
-      else {
-        bool found = false;
+        std::string command;
+        parser >> command;
 
-        const char* pathEnv = std::getenv("PATH");
+        if (command == "exit") {
+            break;
+        }
+        else if (command == "echo") {
+            std::string output;
+            std::getline(parser, output);
 
-        if (pathEnv != nullptr) {
-          std::stringstream ss(pathEnv);
-          std::string dir;
-
-          while (std::getline(ss, dir, ':')) {
-            std::filesystem::path fullPath =
-                std::filesystem::path(dir) / command;
-
-            if (std::filesystem::exists(fullPath)) {
-              auto perms = std::filesystem::status(fullPath).permissions();
-
-              if ((perms & std::filesystem::perms::owner_exec) != std::filesystem::perms::none ||
-                  (perms & std::filesystem::perms::group_exec) != std::filesystem::perms::none ||
-                  (perms & std::filesystem::perms::others_exec) != std::filesystem::perms::none) {
-
-                std::cout << command << " is "
-                          << fullPath.string()
-                          << std::endl;
-
-                found = true;
-                break;
-              }
+            if (!output.empty() && output[0] == ' ') {
+                output.erase(0, 1);
             }
-          }
-        }
 
-        if (!found) {
-          std::cout << command << ": not found" << std::endl;
+            std::cout << output << std::endl;
         }
-      }
+        else if (command == "type") {
+            std::string target;
+            parser >> target;
+
+            if (target == "echo" ||
+                target == "exit" ||
+                target == "type") {
+
+                std::cout << target
+                          << " is a shell builtin"
+                          << std::endl;
+            }
+            else {
+                std::string executable = findExecutable(target);
+
+                if (!executable.empty()) {
+                    std::cout << target
+                              << " is "
+                              << executable
+                              << std::endl;
+                }
+                else {
+                    std::cout << target
+                              << ": not found"
+                              << std::endl;
+                }
+            }
+        }
+        else {
+            std::string executable = findExecutable(command);
+
+            if (executable.empty()) {
+                std::cout << command
+                          << ": command not found"
+                          << std::endl;
+                continue;
+            }
+
+            std::vector<std::string> args;
+            args.push_back(command);
+
+            std::string arg;
+            while (parser >> arg) {
+                args.push_back(arg);
+            }
+
+            std::vector<char*> cargs;
+            for (auto& s : args) {
+                cargs.push_back(const_cast<char*>(s.c_str()));
+            }
+            cargs.push_back(nullptr);
+
+            pid_t pid = fork();
+
+            if (pid == 0) {
+                execv(executable.c_str(), cargs.data());
+                std::exit(1);
+            } else {
+                waitpid(pid, nullptr, 0);
+            }
+        }
     }
-    else {
-      std::cout << input << ": command not found" << std::endl;
-    }
-  }
+
+    return 0;
 }
