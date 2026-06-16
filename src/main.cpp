@@ -13,34 +13,64 @@ std::vector<std::string> parseCommand(const std::string& input) {
 
     bool inSingleQuote = false;
     bool inDoubleQuote = false;
-    bool escaped = false;
 
-    for (char c : input) {
-        if (escaped) {
+    for (size_t i = 0; i < input.size(); i++) {
+        char c = input[i];
+
+        // Inside single quotes: everything is literal
+        if (inSingleQuote) {
+            if (c == '\'') {
+                inSingleQuote = false;
+            } else {
+                current += c;
+            }
+            continue;
+        }
+
+        // Inside double quotes
+        if (inDoubleQuote) {
+            if (c == '"') {
+                inDoubleQuote = false;
+                continue;
+            }
+
+            if (c == '\\' && i + 1 < input.size()) {
+                char next = input[i + 1];
+
+                if (next == '"' || next == '\\') {
+                    current += next;
+                    i++;
+                    continue;
+                }
+
+                current += '\\';
+                continue;
+            }
+
             current += c;
-            escaped = false;
             continue;
         }
 
-        if (!inSingleQuote && !inDoubleQuote && c == '\\') {
-            escaped = true;
+        // Outside quotes
+        if (c == '\\') {
+            if (i + 1 < input.size()) {
+                current += input[i + 1];
+                i++;
+            }
             continue;
         }
 
-        if (c == '\'' && !inDoubleQuote) {
-            inSingleQuote = !inSingleQuote;
+        if (c == '\'') {
+            inSingleQuote = true;
             continue;
         }
 
-        if (c == '"' && !inSingleQuote) {
-            inDoubleQuote = !inDoubleQuote;
+        if (c == '"') {
+            inDoubleQuote = true;
             continue;
         }
 
-        if (std::isspace(static_cast<unsigned char>(c)) &&
-            !inSingleQuote &&
-            !inDoubleQuote) {
-
+        if (std::isspace(static_cast<unsigned char>(c))) {
             if (!current.empty()) {
                 tokens.push_back(current);
                 current.clear();
@@ -147,7 +177,6 @@ int main() {
                 if (i > 1) {
                     std::cout << " ";
                 }
-
                 std::cout << args[i];
             }
 
