@@ -7,6 +7,33 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+std::vector<std::string> parseCommand(const std::string& input) {
+    std::vector<std::string> tokens;
+    std::string current;
+    bool inSingleQuote = false;
+
+    for (char c : input) {
+        if (c == '\'') {
+            inSingleQuote = !inSingleQuote;
+        }
+        else if (std::isspace(c) && !inSingleQuote) {
+            if (!current.empty()) {
+                tokens.push_back(current);
+                current.clear();
+            }
+        }
+        else {
+            current += c;
+        }
+    }
+
+    if (!current.empty()) {
+        tokens.push_back(current);
+    }
+
+    return tokens;
+}
+
 std::string findExecutable(const std::string& command) {
     const char* pathEnv = std::getenv("PATH");
 
@@ -45,10 +72,13 @@ int main() {
         std::string input;
         std::getline(std::cin, input);
 
-        std::stringstream parser(input);
+        std::vector<std::string> args = parseCommand(input);
 
-        std::string command;
-        parser >> command;
+        if (args.empty()) {
+            continue;
+        }
+
+        std::string command = args[0];
 
         if (command == "exit") {
             break;
@@ -58,10 +88,12 @@ int main() {
                       << std::endl;
         }
         else if (command == "cd") {
-            std::string path;
-            parser >> path;
+            if (args.size() < 2) {
+                continue;
+            }
 
-            // Handle cd ~
+            std::string path = args[1];
+
             if (path == "~") {
                 const char* home = std::getenv("HOME");
 
@@ -87,18 +119,22 @@ int main() {
             }
         }
         else if (command == "echo") {
-            std::string output;
-            std::getline(parser, output);
+            for (size_t i = 1; i < args.size(); i++) {
+                if (i > 1) {
+                    std::cout << " ";
+                }
 
-            if (!output.empty() && output[0] == ' ') {
-                output.erase(0, 1);
+                std::cout << args[i];
             }
 
-            std::cout << output << std::endl;
+            std::cout << std::endl;
         }
         else if (command == "type") {
-            std::string target;
-            parser >> target;
+            if (args.size() < 2) {
+                continue;
+            }
+
+            std::string target = args[1];
 
             if (target == "echo" ||
                 target == "exit" ||
@@ -136,18 +172,12 @@ int main() {
                 continue;
             }
 
-            std::vector<std::string> args;
-            args.push_back(command);
-
-            std::string arg;
-            while (parser >> arg) {
-                args.push_back(arg);
-            }
-
             std::vector<char*> cargs;
-            for (auto& s : args) {
-                cargs.push_back(const_cast<char*>(s.c_str()));
+
+            for (auto& arg : args) {
+                cargs.push_back(const_cast<char*>(arg.c_str()));
             }
+
             cargs.push_back(nullptr);
 
             pid_t pid = fork();
@@ -155,7 +185,8 @@ int main() {
             if (pid == 0) {
                 execv(executable.c_str(), cargs.data());
                 std::exit(1);
-            } else {
+            }
+            else {
                 waitpid(pid, nullptr, 0);
             }
         }
