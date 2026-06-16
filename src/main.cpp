@@ -13,26 +13,42 @@ std::vector<std::string> parseCommand(const std::string& input) {
 
     bool inSingleQuote = false;
     bool inDoubleQuote = false;
+    bool escaped = false;
 
     for (char c : input) {
+        if (escaped) {
+            current += c;
+            escaped = false;
+            continue;
+        }
+
+        if (!inSingleQuote && !inDoubleQuote && c == '\\') {
+            escaped = true;
+            continue;
+        }
+
         if (c == '\'' && !inDoubleQuote) {
             inSingleQuote = !inSingleQuote;
+            continue;
         }
-        else if (c == '"' && !inSingleQuote) {
+
+        if (c == '"' && !inSingleQuote) {
             inDoubleQuote = !inDoubleQuote;
+            continue;
         }
-        else if (std::isspace(static_cast<unsigned char>(c))
-                 && !inSingleQuote
-                 && !inDoubleQuote) {
+
+        if (std::isspace(static_cast<unsigned char>(c)) &&
+            !inSingleQuote &&
+            !inDoubleQuote) {
 
             if (!current.empty()) {
                 tokens.push_back(current);
                 current.clear();
             }
+            continue;
         }
-        else {
-            current += c;
-        }
+
+        current += c;
     }
 
     if (!current.empty()) {
