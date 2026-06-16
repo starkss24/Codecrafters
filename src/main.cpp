@@ -57,6 +57,22 @@ int main() {
             std::cout << std::filesystem::current_path().string()
                       << std::endl;
         }
+        else if (command == "cd") {
+            std::string path;
+            parser >> path;
+
+            if (std::filesystem::exists(path) &&
+                std::filesystem::is_directory(path)) {
+
+                std::filesystem::current_path(path);
+            }
+            else {
+                std::cout << "cd: "
+                          << path
+                          << ": No such file or directory"
+                          << std::endl;
+            }
+        }
         else if (command == "echo") {
             std::string output;
             std::getline(parser, output);
@@ -74,7 +90,8 @@ int main() {
             if (target == "echo" ||
                 target == "exit" ||
                 target == "type" ||
-                target == "pwd") {
+                target == "pwd" ||
+                target == "cd") {
 
                 std::cout << target
                           << " is a shell builtin"
