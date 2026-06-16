@@ -61,19 +61,29 @@ int main() {
             std::string path;
             parser >> path;
 
-            std::filesystem::path target =
-                std::filesystem::absolute(path);
+            // Handle cd ~
+            if (path == "~") {
+                const char* home = std::getenv("HOME");
 
-            if (std::filesystem::exists(target) &&
-                std::filesystem::is_directory(target)) {
-
-                std::filesystem::current_path(target);
+                if (home != nullptr) {
+                    std::filesystem::current_path(home);
+                }
             }
             else {
-                std::cout << "cd: "
-                          << path
-                          << ": No such file or directory"
-                          << std::endl;
+                std::filesystem::path target =
+                    std::filesystem::absolute(path);
+
+                if (std::filesystem::exists(target) &&
+                    std::filesystem::is_directory(target)) {
+
+                    std::filesystem::current_path(target);
+                }
+                else {
+                    std::cout << "cd: "
+                              << path
+                              << ": No such file or directory"
+                              << std::endl;
+                }
             }
         }
         else if (command == "echo") {
