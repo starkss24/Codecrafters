@@ -61,10 +61,13 @@ int main() {
             std::string path;
             parser >> path;
 
-            if (std::filesystem::exists(path) &&
-                std::filesystem::is_directory(path)) {
+            std::filesystem::path target =
+                std::filesystem::absolute(path);
 
-                std::filesystem::current_path(path);
+            if (std::filesystem::exists(target) &&
+                std::filesystem::is_directory(target)) {
+
+                std::filesystem::current_path(target);
             }
             else {
                 std::cout << "cd: "
