@@ -10,13 +10,21 @@
 std::vector<std::string> parseCommand(const std::string& input) {
     std::vector<std::string> tokens;
     std::string current;
+
     bool inSingleQuote = false;
+    bool inDoubleQuote = false;
 
     for (char c : input) {
-        if (c == '\'') {
+        if (c == '\'' && !inDoubleQuote) {
             inSingleQuote = !inSingleQuote;
         }
-        else if (std::isspace(c) && !inSingleQuote) {
+        else if (c == '"' && !inSingleQuote) {
+            inDoubleQuote = !inDoubleQuote;
+        }
+        else if (std::isspace(static_cast<unsigned char>(c))
+                 && !inSingleQuote
+                 && !inDoubleQuote) {
+
             if (!current.empty()) {
                 tokens.push_back(current);
                 current.clear();
