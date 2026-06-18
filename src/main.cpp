@@ -130,20 +130,39 @@ int main() {
             continue;
         }
 
-        bool redirectStdout = false;
-        std::string outputFile;
+            bool redirectStdout = false;
+            bool redirectStderr = false;
 
-        for (size_t i = 0; i < args.size(); i++) {
-            if (args[i] == ">" || args[i] == "1>") {
-                if (i + 1 < args.size()) {
-                    redirectStdout = true;
-                    outputFile = args[i + 1];
+            std::string outputFile;
+            std::string errorFile;
 
-                    args.erase(args.begin() + i,
-                               args.begin() + i + 2);
-                }
-                break;
+                for (size_t i = 0; i < args.size();) {
+
+            if ((args[i] == ">" || args[i] == "1>") &&
+                i + 1 < args.size()) {
+
+                redirectStdout = true;
+                outputFile = args[i + 1];
+
+                args.erase(args.begin() + i,
+                        args.begin() + i + 2);
+
+                continue;
             }
+
+            if (args[i] == "2>" &&
+                i + 1 < args.size()) {
+
+                redirectStderr = true;
+                errorFile = args[i + 1];
+
+                args.erase(args.begin() + i,
+                        args.begin() + i + 2);
+
+                continue;
+            }
+
+            ++i;
         }
 
         if (args.empty()) {
@@ -203,7 +222,7 @@ int main() {
                     std::filesystem::current_path(target);
                 }
                 else {
-                    std::cout << "cd: "
+                    std::cerr << "cd: "
                               << path
                               << ": No such file or directory"
                               << std::endl;
@@ -311,20 +330,29 @@ int main() {
 
             pid_t pid = fork();
 
-            if (pid == 0) {
+                    if (pid == 0) {
 
-                if (redirectStdout) {
-                    int fd = open(outputFile.c_str(),
-                                  O_WRONLY | O_CREAT | O_TRUNC,
-                                  0644);
+            if (redirectStdout) {
+                int fd = open(outputFile.c_str(),
+                            O_WRONLY | O_CREAT | O_TRUNC,
+                            0644);
 
-                    dup2(fd, STDOUT_FILENO);
-                    close(fd);
-                }
-
-                execv(executable.c_str(), cargs.data());
-                std::exit(1);
+                dup2(fd, STDOUT_FILENO);
+                close(fd);
             }
+
+            if (redirectStderr) {
+                int fd = open(errorFile.c_str(),
+                            O_WRONLY | O_CREAT | O_TRUNC,
+                            0644);
+
+                dup2(fd, STDERR_FILENO);
+                close(fd);
+            }
+
+    execv(executable.c_str(), cargs.data());
+    std::exit(1);
+}
             else {
                 waitpid(pid, nullptr, 0);
             }
