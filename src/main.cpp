@@ -6,6 +6,7 @@
 #include <vector>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 
 std::vector<std::string> parseCommand(const std::string& input) {
     std::vector<std::string> tokens;
@@ -17,7 +18,6 @@ std::vector<std::string> parseCommand(const std::string& input) {
     for (size_t i = 0; i < input.size(); i++) {
         char c = input[i];
 
-        // Inside single quotes: everything is literal
         if (inSingleQuote) {
             if (c == '\'') {
                 inSingleQuote = false;
@@ -27,7 +27,6 @@ std::vector<std::string> parseCommand(const std::string& input) {
             continue;
         }
 
-        // Inside double quotes
         if (inDoubleQuote) {
             if (c == '"') {
                 inDoubleQuote = false;
@@ -51,7 +50,6 @@ std::vector<std::string> parseCommand(const std::string& input) {
             continue;
         }
 
-        // Outside quotes
         if (c == '\\') {
             if (i + 1 < input.size()) {
                 current += input[i + 1];
@@ -132,14 +130,56 @@ int main() {
             continue;
         }
 
+        std::string redirectFile;
+        bool redirectStdout = false;
+
+        for (size_t i = 0; i < args.size(); i++) {
+            if (args[i] == ">" || args[i] == "1>") {
+                if (i + 1 < args.size()) {
+                    redirectStdout = true;
+                    redirectFile = args[i + 1];
+
+                    args.erase(args.begin() + i,
+                               args.begin() + i + 2);
+                }
+                break;
+            }
+        }
+
+        if (args.empty()) {
+            continue;
+        }
+
         std::string command = args[0];
 
         if (command == "exit") {
             break;
         }
         else if (command == "pwd") {
+
+            int savedStdout = -1;
+            int fd = -1;
+
+            if (redirectStdout) {
+                fd = open(
+                    redirectFile.c_str(),
+                    O_WRONLY | O_CREAT | O_TRUNC,
+                    0644
+                );
+
+                savedStdout = dup(STDOUT_FILENO);
+                dup2(fd, STDOUT_FILENO);
+            }
+
             std::cout << std::filesystem::current_path().string()
                       << std::endl;
+
+            if (redirectStdout) {
+                fflush(stdout);
+                dup2(savedStdout, STDOUT_FILENO);
+                close(savedStdout);
+                close(fd);
+            }
         }
         else if (command == "cd") {
             if (args.size() < 2) {
@@ -173,6 +213,21 @@ int main() {
             }
         }
         else if (command == "echo") {
+
+            int savedStdout = -1;
+            int fd = -1;
+
+            if (redirectStdout) {
+                fd = open(
+                    redirectFile.c_str(),
+                    O_WRONLY | O_CREAT | O_TRUNC,
+                    0644
+                );
+
+                savedStdout = dup(STDOUT_FILENO);
+                dup2(fd, STDOUT_FILENO);
+            }
+
             for (size_t i = 1; i < args.size(); i++) {
                 if (i > 1) {
                     std::cout << " ";
@@ -181,6 +236,13 @@ int main() {
             }
 
             std::cout << std::endl;
+
+            if (redirectStdout) {
+                fflush(stdout);
+                dup2(savedStdout, STDOUT_FILENO);
+                close(savedStdout);
+                close(fd);
+            }
         }
         else if (command == "type") {
             if (args.size() < 2) {
@@ -189,29 +251,37 @@ int main() {
 
             std::string target = args[1];
 
+            std::ostream* out = &std::cout;
+            std::ofstream file;
+
+            if (redirectStdout) {
+                file.open(redirectFile);
+                out = &file;
+            }
+
             if (target == "echo" ||
                 target == "exit" ||
                 target == "type" ||
                 target == "pwd" ||
                 target == "cd") {
 
-                std::cout << target
-                          << " is a shell builtin"
-                          << std::endl;
+                (*out) << target
+                       << " is a shell builtin"
+                       << std::endl;
             }
             else {
                 std::string executable = findExecutable(target);
 
                 if (!executable.empty()) {
-                    std::cout << target
-                              << " is "
-                              << executable
-                              << std::endl;
+                    (*out) << target
+                           << " is "
+                           << executable
+                           << std::endl;
                 }
                 else {
-                    std::cout << target
-                              << ": not found"
-                              << std::endl;
+                    (*out) << target
+                           << ": not found"
+                           << std::endl;
                 }
             }
         }
@@ -223,7 +293,7 @@ int main() {
                           << ": command not found"
                           << std::endl;
                 continue;
-            }
+            }mai
 
             std::vector<char*> cargs;
 
@@ -236,6 +306,18 @@ int main() {
             pid_t pid = fork();
 
             if (pid == 0) {
+
+                if (redirectStdout) {
+                    int fd = open(
+                        redirectFile.c_str(),
+                        O_WRONLY | O_CREAT | O_TRUNC,
+                        0644
+                    );
+
+                    dup2(fd, STDOUT_FILENO);
+                    close(fd);
+                }
+
                 execv(executable.c_str(), cargs.data());
                 std::exit(1);
             }
