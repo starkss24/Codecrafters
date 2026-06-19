@@ -335,6 +335,13 @@ int main() {
                 close(fdErr);
             }
         }
+        else if (command == "jobs") {
+            // Stage requirement: register `jobs` as a builtin with an
+            // empty implementation. No background job tracking yet,
+            // so this simply does nothing and returns to the prompt.
+            // (Redirections are parsed above and harmlessly ignored here,
+            // matching "no output" expectations for this stage.)
+        }
         else if (command == "type") {
 
             int savedStdout = -1, fdOut = -1;
@@ -358,7 +365,8 @@ int main() {
                     target == "exit" ||
                     target == "type" ||
                     target == "pwd" ||
-                    target == "cd") {
+                    target == "cd" ||
+                    target == "jobs") {
 
                     std::cout << target
                               << " is a shell builtin"
