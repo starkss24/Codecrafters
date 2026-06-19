@@ -140,22 +140,43 @@ struct Job {
 std::vector<Job> jobList;
 int nextJobNumber = 1;
 
-// Print the jobs list in bash-like format:
+// Format and print a single job line, bash-style:
 // [1]+  Running                 sleep 10 &
-// [2]-  Running                 sleep 20 &
-// [3]   Running                 sleep 30 &
 // [1]+  Done                    cat /path/to/fifo
 //
-// Jobs are displayed in order by job number. The most recently
-// started job (highest job number among tracked jobs) gets '+',
-// the second most recent gets '-', and all others get a space.
+// `marker` is '+', '-', or ' '.
+static void printJobLine(const Job& job, char marker) {
+    std::ostringstream line;
+    line << "[" << job.jobNumber << "]" << marker << "  ";
+
+    // Pad status to 24 characters total.
+    line << std::left << std::setw(24) << job.status;
+
+    line << job.command;
+    if (job.status == "Running") {
+        line << " &";
+    }
+    // Done entries have no trailing "&".
+
+    std::cout << line.str() << std::endl;
+}
+
+// Core reaping logic, shared by automatic pre-prompt reaping and the
+// `jobs` builtin:
+//   1. Non-blocking check (WNOHANG) of every Running job to see if it
+//      has exited.
+//   2. Any job found to have exited is marked "Done", printed exactly
+//      once (with the marker it would have had at the moment of
+//      reaping, computed from the table just before removal), and
+//      then removed from the job table.
 //
-// Before displaying, each job is checked (non-blocking) to see if
-// its process has exited. Jobs found to have exited normally are
-// shown with status "Done" (no trailing "&") and then removed from
-// the job table so they don't appear again on the next call.
-void printJobs() {
-    // First, reap: check each job for normal exit via WNOHANG.
+// Markers ('+'/'-') for the Done line(s) are computed using the same
+// "most recently started" / "second most recently started" rule as
+// printJobs(), based on the job table state right before the reaped
+// jobs are removed.
+static void reapJobs() {
+    bool anyDone = false;
+
     for (Job& job : jobList) {
         if (job.status == "Running") {
             int status = 0;
@@ -163,12 +184,51 @@ void printJobs() {
 
             if (result == job.pid && WIFEXITED(status)) {
                 job.status = "Done";
+                anyDone = true;
             }
         }
     }
 
-    // jobList is appended to in launch order, and job numbers only
-    // increase, so the list is already sorted by job number.
+    if (!anyDone) {
+        return;
+    }
+
+    // Compute markers based on the full table (jobList is already
+    // sorted by job number since job numbers only increase and we
+    // append in launch order).
+    size_t n = jobList.size();
+
+    for (size_t idx = 0; idx < n; idx++) {
+        Job& job = jobList[idx];
+
+        if (job.status != "Done") {
+            continue;
+        }
+
+        char marker = ' ';
+        if (idx == n - 1) {
+            marker = '+';
+        } else if (idx == n - 2) {
+            marker = '-';
+        }
+
+        printJobLine(job, marker);
+    }
+
+    // Remove the reaped (Done) jobs so they don't show up again.
+    jobList.erase(
+        std::remove_if(jobList.begin(), jobList.end(),
+            [](const Job& j) { return j.status == "Done"; }),
+        jobList.end());
+}
+
+// Print the jobs list in bash-like format. Reaps first (so any newly
+// completed jobs are shown as Done and removed -- using the exact
+// same logic as the automatic pre-prompt reaping), then displays
+// whatever Running jobs remain.
+void printJobs() {
+    reapJobs();
+
     size_t n = jobList.size();
 
     for (size_t idx = 0; idx < n; idx++) {
@@ -176,31 +236,13 @@ void printJobs() {
 
         char marker = ' ';
         if (idx == n - 1) {
-            marker = '+'; // most recently started job
+            marker = '+';
         } else if (idx == n - 2) {
-            marker = '-'; // second most recently started job
+            marker = '-';
         }
 
-        std::ostringstream line;
-        line << "[" << job.jobNumber << "]" << marker << "  ";
-
-        // Pad status to 24 characters total.
-        line << std::left << std::setw(24) << job.status;
-
-        line << job.command;
-        if (job.status == "Running") {
-            line << " &";
-        }
-        // Done entries have no trailing "&".
-
-        std::cout << line.str() << std::endl;
+        printJobLine(job, marker);
     }
-
-    // Now remove any jobs marked Done, so they don't show up again.
-    jobList.erase(
-        std::remove_if(jobList.begin(), jobList.end(),
-            [](const Job& j) { return j.status == "Done"; }),
-        jobList.end());
 }
 
 int main() {
@@ -208,10 +250,19 @@ int main() {
     std::cerr << std::unitbuf;
 
     while (true) {
+        // Automatic reaping before each prompt: check for completed
+        // background jobs, print their Done line, and remove them
+        // from the table. This runs after any command (foreground,
+        // builtin, background launch, or empty input) and before the
+        // "$ " prompt is shown.
+        reapJobs();
+
         std::cout << "$ ";
 
         std::string input;
-        std::getline(std::cin, input);
+        if (!std::getline(std::cin, input)) {
+            break;
+        }
 
         std::vector<std::string> args = parseCommand(input);
 
@@ -235,7 +286,7 @@ int main() {
         // redirection stripping) joined with single spaces. The
         // trailing " &" is NOT stored here -- it's added at display
         // time only for jobs that are still Running; Done jobs are
-        // shown without it (see printJobs()).
+        // shown without it (see printJobLine()).
         std::string displayCommand;
         for (size_t i = 0; i < args.size(); i++) {
             if (i > 0) displayCommand += " ";
@@ -437,6 +488,8 @@ int main() {
         }
         else if (command == "jobs") {
             // List tracked background jobs that are still running.
+            // (Reaps first internally via reapJobs(), same logic as
+            // the automatic pre-prompt reaping.)
             printJobs();
         }
         else if (command == "type") {
