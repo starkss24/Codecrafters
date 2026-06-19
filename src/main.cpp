@@ -141,14 +141,26 @@ int nextJobNumber = 1;
 
 // Print the jobs list in bash-like format:
 // [1]+  Running                 sleep 10 &
+// [2]-  Running                 sleep 20 &
+// [3]   Running                 sleep 30 &
+//
+// Jobs are displayed in order by job number. The most recently
+// started job (highest job number among tracked jobs) gets '+',
+// the second most recent gets '-', and all others get a space.
 void printJobs() {
-    for (size_t idx = 0; idx < jobList.size(); idx++) {
+    // jobList is appended to in launch order, and job numbers only
+    // increase, so the list is already sorted by job number.
+    size_t n = jobList.size();
+
+    for (size_t idx = 0; idx < n; idx++) {
         const Job& job = jobList[idx];
 
-        // '+' marks the most recent job (last one in the list, for now
-        // since only one job is required in this stage). '-' would mark
-        // the second-most-recent in a fuller implementation.
-        char marker = (idx == jobList.size() - 1) ? '+' : '-';
+        char marker = ' ';
+        if (idx == n - 1) {
+            marker = '+'; // most recently started job
+        } else if (idx == n - 2) {
+            marker = '-'; // second most recently started job
+        }
 
         std::ostringstream line;
         line << "[" << job.jobNumber << "]" << marker << "  ";
