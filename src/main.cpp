@@ -114,6 +114,15 @@ std::string findExecutable(const std::string& command) {
     return "";
 }
 
+// FIX 1: Helper that creates parent dirs before opening the file
+int openRedirectFile(const std::string& path) {
+    std::filesystem::path p(path);
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path());
+    }
+    return open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
@@ -130,13 +139,13 @@ int main() {
             continue;
         }
 
-            bool redirectStdout = false;
-            bool redirectStderr = false;
+        bool redirectStdout = false;
+        bool redirectStderr = false;
 
-            std::string outputFile;
-            std::string errorFile;
+        std::string outputFile;
+        std::string errorFile;
 
-                for (size_t i = 0; i < args.size();) {
+        for (size_t i = 0; i < args.size();) {
 
             if ((args[i] == ">" || args[i] == "1>") &&
                 i + 1 < args.size()) {
@@ -176,16 +185,19 @@ int main() {
         }
         else if (command == "pwd") {
 
-            int savedStdout = -1;
-            int fd = -1;
+            int savedStdout = -1, fdOut = -1;
+            int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fd = open(outputFile.c_str(),
-                          O_WRONLY | O_CREAT | O_TRUNC,
-                          0644);
-
+                fdOut = openRedirectFile(outputFile);
                 savedStdout = dup(STDOUT_FILENO);
-                dup2(fd, STDOUT_FILENO);
+                dup2(fdOut, STDOUT_FILENO);
+            }
+            // FIX 2: apply stderr redirect for builtin
+            if (redirectStderr) {
+                fdErr = openRedirectFile(errorFile);
+                savedStderr = dup(STDERR_FILENO);
+                dup2(fdErr, STDERR_FILENO);
             }
 
             std::cout << std::filesystem::current_path().string()
@@ -195,7 +207,13 @@ int main() {
                 std::cout.flush();
                 dup2(savedStdout, STDOUT_FILENO);
                 close(savedStdout);
-                close(fd);
+                close(fdOut);
+            }
+            if (redirectStderr) {
+                std::cerr.flush();
+                dup2(savedStderr, STDERR_FILENO);
+                close(savedStderr);
+                close(fdErr);
             }
         }
         else if (command == "cd") {
@@ -204,6 +222,14 @@ int main() {
             }
 
             std::string path = args[1];
+
+            // FIX 2: apply stderr redirect for cd errors
+            int savedStderr = -1, fdErr = -1;
+            if (redirectStderr) {
+                fdErr = openRedirectFile(errorFile);
+                savedStderr = dup(STDERR_FILENO);
+                dup2(fdErr, STDERR_FILENO);
+            }
 
             if (path == "~") {
                 const char* home = std::getenv("HOME");
@@ -228,19 +254,29 @@ int main() {
                               << std::endl;
                 }
             }
+
+            if (redirectStderr) {
+                std::cerr.flush();
+                dup2(savedStderr, STDERR_FILENO);
+                close(savedStderr);
+                close(fdErr);
+            }
         }
         else if (command == "echo") {
 
-            int savedStdout = -1;
-            int fd = -1;
+            int savedStdout = -1, fdOut = -1;
+            int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fd = open(outputFile.c_str(),
-                          O_WRONLY | O_CREAT | O_TRUNC,
-                          0644);
-
+                fdOut = openRedirectFile(outputFile);
                 savedStdout = dup(STDOUT_FILENO);
-                dup2(fd, STDOUT_FILENO);
+                dup2(fdOut, STDOUT_FILENO);
+            }
+            // FIX 2: apply stderr redirect for builtin
+            if (redirectStderr) {
+                fdErr = openRedirectFile(errorFile);
+                savedStderr = dup(STDERR_FILENO);
+                dup2(fdErr, STDERR_FILENO);
             }
 
             for (size_t i = 1; i < args.size(); i++) {
@@ -256,21 +292,30 @@ int main() {
                 std::cout.flush();
                 dup2(savedStdout, STDOUT_FILENO);
                 close(savedStdout);
-                close(fd);
+                close(fdOut);
+            }
+            if (redirectStderr) {
+                std::cerr.flush();
+                dup2(savedStderr, STDERR_FILENO);
+                close(savedStderr);
+                close(fdErr);
             }
         }
         else if (command == "type") {
 
-            int savedStdout = -1;
-            int fd = -1;
+            int savedStdout = -1, fdOut = -1;
+            int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fd = open(outputFile.c_str(),
-                          O_WRONLY | O_CREAT | O_TRUNC,
-                          0644);
-
+                fdOut = openRedirectFile(outputFile);
                 savedStdout = dup(STDOUT_FILENO);
-                dup2(fd, STDOUT_FILENO);
+                dup2(fdOut, STDOUT_FILENO);
+            }
+            // FIX 2: apply stderr redirect for builtin
+            if (redirectStderr) {
+                fdErr = openRedirectFile(errorFile);
+                savedStderr = dup(STDERR_FILENO);
+                dup2(fdErr, STDERR_FILENO);
             }
 
             if (args.size() >= 2) {
@@ -307,14 +352,21 @@ int main() {
                 std::cout.flush();
                 dup2(savedStdout, STDOUT_FILENO);
                 close(savedStdout);
-                close(fd);
+                close(fdOut);
+            }
+            if (redirectStderr) {
+                std::cerr.flush();
+                dup2(savedStderr, STDERR_FILENO);
+                close(savedStderr);
+                close(fdErr);
             }
         }
         else {
             std::string executable = findExecutable(command);
 
             if (executable.empty()) {
-                std::cout << command
+                // FIX 3: "command not found" belongs on stderr, not stdout
+                std::cerr << command
                           << ": command not found"
                           << std::endl;
                 continue;
@@ -330,29 +382,23 @@ int main() {
 
             pid_t pid = fork();
 
-                    if (pid == 0) {
+            if (pid == 0) {
 
-            if (redirectStdout) {
-                int fd = open(outputFile.c_str(),
-                            O_WRONLY | O_CREAT | O_TRUNC,
-                            0644);
+                if (redirectStdout) {
+                    int fd = openRedirectFile(outputFile);
+                    dup2(fd, STDOUT_FILENO);
+                    close(fd);
+                }
 
-                dup2(fd, STDOUT_FILENO);
-                close(fd);
+                if (redirectStderr) {
+                    int fd = openRedirectFile(errorFile);
+                    dup2(fd, STDERR_FILENO);
+                    close(fd);
+                }
+
+                execv(executable.c_str(), cargs.data());
+                std::exit(1);
             }
-
-            if (redirectStderr) {
-                int fd = open(errorFile.c_str(),
-                            O_WRONLY | O_CREAT | O_TRUNC,
-                            0644);
-
-                dup2(fd, STDERR_FILENO);
-                close(fd);
-            }
-
-    execv(executable.c_str(), cargs.data());
-    std::exit(1);
-}
             else {
                 waitpid(pid, nullptr, 0);
             }
