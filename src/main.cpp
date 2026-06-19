@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <iomanip>
+#include <algorithm>
 
 std::vector<std::string> parseCommand(const std::string& input) {
     std::vector<std::string> tokens;
@@ -132,8 +133,8 @@ int openRedirectFile(const std::string& path, bool append) {
 struct Job {
     int jobNumber;
     pid_t pid;
-    std::string command; // the original command line, e.g. "sleep 10 &"
-    std::string status;  // e.g. "Running", "Done"
+    std::string command; // command WITHOUT trailing "&" (added at display time for Running)
+    std::string status;  // "Running" or "Done"
 };
 
 std::vector<Job> jobList;
@@ -143,11 +144,29 @@ int nextJobNumber = 1;
 // [1]+  Running                 sleep 10 &
 // [2]-  Running                 sleep 20 &
 // [3]   Running                 sleep 30 &
+// [1]+  Done                    cat /path/to/fifo
 //
 // Jobs are displayed in order by job number. The most recently
 // started job (highest job number among tracked jobs) gets '+',
 // the second most recent gets '-', and all others get a space.
+//
+// Before displaying, each job is checked (non-blocking) to see if
+// its process has exited. Jobs found to have exited normally are
+// shown with status "Done" (no trailing "&") and then removed from
+// the job table so they don't appear again on the next call.
 void printJobs() {
+    // First, reap: check each job for normal exit via WNOHANG.
+    for (Job& job : jobList) {
+        if (job.status == "Running") {
+            int status = 0;
+            pid_t result = waitpid(job.pid, &status, WNOHANG);
+
+            if (result == job.pid && WIFEXITED(status)) {
+                job.status = "Done";
+            }
+        }
+    }
+
     // jobList is appended to in launch order, and job numbers only
     // increase, so the list is already sorted by job number.
     size_t n = jobList.size();
@@ -169,9 +188,19 @@ void printJobs() {
         line << std::left << std::setw(24) << job.status;
 
         line << job.command;
+        if (job.status == "Running") {
+            line << " &";
+        }
+        // Done entries have no trailing "&".
 
         std::cout << line.str() << std::endl;
     }
+
+    // Now remove any jobs marked Done, so they don't show up again.
+    jobList.erase(
+        std::remove_if(jobList.begin(), jobList.end(),
+            [](const Job& j) { return j.status == "Done"; }),
+        jobList.end());
 }
 
 int main() {
@@ -203,16 +232,14 @@ int main() {
 
         // Build the display command string used for `jobs` output.
         // This reflects the args as parsed (post tokenization, pre
-        // redirection stripping) joined with single spaces, plus a
-        // trailing " &" if this is a background job, matching the
-        // bash-style display shown in the stage examples.
+        // redirection stripping) joined with single spaces. The
+        // trailing " &" is NOT stored here -- it's added at display
+        // time only for jobs that are still Running; Done jobs are
+        // shown without it (see printJobs()).
         std::string displayCommand;
         for (size_t i = 0; i < args.size(); i++) {
             if (i > 0) displayCommand += " ";
             displayCommand += args[i];
-        }
-        if (runInBackground) {
-            displayCommand += " &";
         }
 
         bool redirectStdout = false;
