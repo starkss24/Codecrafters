@@ -130,6 +130,9 @@ int main() {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
 
+    // Sequential job numbering for background jobs, starting at 1.
+    int nextJobNumber = 1;
+
     while (true) {
         std::cout << "$ ";
 
@@ -137,6 +140,17 @@ int main() {
         std::getline(std::cin, input);
 
         std::vector<std::string> args = parseCommand(input);
+
+        if (args.empty()) {
+            continue;
+        }
+
+        // Detect trailing `&` -> run in background.
+        bool runInBackground = false;
+        if (!args.empty() && args.back() == "&") {
+            runInBackground = true;
+            args.pop_back();
+        }
 
         if (args.empty()) {
             continue;
@@ -337,10 +351,8 @@ int main() {
         }
         else if (command == "jobs") {
             // Stage requirement: register `jobs` as a builtin with an
-            // empty implementation. No background job tracking yet,
+            // empty implementation. No background job listing yet,
             // so this simply does nothing and returns to the prompt.
-            // (Redirections are parsed above and harmlessly ignored here,
-            // matching "no output" expectations for this stage.)
         }
         else if (command == "type") {
 
@@ -440,7 +452,16 @@ int main() {
                 std::exit(1);
             }
             else {
-                waitpid(pid, nullptr, 0);
+                if (runInBackground) {
+                    // Background job: print [N] PID and return to the
+                    // prompt immediately. Do NOT waitpid here.
+                    std::cout << "[" << nextJobNumber << "] "
+                              << pid << std::endl;
+                    nextJobNumber++;
+                }
+                else {
+                    waitpid(pid, nullptr, 0);
+                }
             }
         }
     }
