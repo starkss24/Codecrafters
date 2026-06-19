@@ -114,13 +114,16 @@ std::string findExecutable(const std::string& command) {
     return "";
 }
 
-// FIX 1: Helper that creates parent dirs before opening the file
-int openRedirectFile(const std::string& path) {
+// Helper that creates parent dirs before opening the file.
+// `append` controls whether we truncate (>, 2>) or append (>>, 1>>, 2>>).
+int openRedirectFile(const std::string& path, bool append) {
     std::filesystem::path p(path);
     if (p.has_parent_path()) {
         std::filesystem::create_directories(p.parent_path());
     }
-    return open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
+    return open(path.c_str(), flags, 0644);
 }
 
 int main() {
@@ -141,16 +144,20 @@ int main() {
 
         bool redirectStdout = false;
         bool redirectStderr = false;
+        bool appendStdout = false;
+        bool appendStderr = false;
 
         std::string outputFile;
         std::string errorFile;
 
         for (size_t i = 0; i < args.size();) {
 
-            if ((args[i] == ">" || args[i] == "1>") &&
+            // >> or 1>>  (append stdout) -- checked before > / 1> since they share a prefix
+            if ((args[i] == ">>" || args[i] == "1>>") &&
                 i + 1 < args.size()) {
 
                 redirectStdout = true;
+                appendStdout = true;
                 outputFile = args[i + 1];
 
                 args.erase(args.begin() + i,
@@ -159,10 +166,40 @@ int main() {
                 continue;
             }
 
+            // > or 1>  (truncate stdout)
+            if ((args[i] == ">" || args[i] == "1>") &&
+                i + 1 < args.size()) {
+
+                redirectStdout = true;
+                appendStdout = false;
+                outputFile = args[i + 1];
+
+                args.erase(args.begin() + i,
+                        args.begin() + i + 2);
+
+                continue;
+            }
+
+            // 2>> (append stderr)
+            if (args[i] == "2>>" &&
+                i + 1 < args.size()) {
+
+                redirectStderr = true;
+                appendStderr = true;
+                errorFile = args[i + 1];
+
+                args.erase(args.begin() + i,
+                        args.begin() + i + 2);
+
+                continue;
+            }
+
+            // 2> (truncate stderr)
             if (args[i] == "2>" &&
                 i + 1 < args.size()) {
 
                 redirectStderr = true;
+                appendStderr = false;
                 errorFile = args[i + 1];
 
                 args.erase(args.begin() + i,
@@ -189,13 +226,12 @@ int main() {
             int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fdOut = openRedirectFile(outputFile);
+                fdOut = openRedirectFile(outputFile, appendStdout);
                 savedStdout = dup(STDOUT_FILENO);
                 dup2(fdOut, STDOUT_FILENO);
             }
-            // FIX 2: apply stderr redirect for builtin
             if (redirectStderr) {
-                fdErr = openRedirectFile(errorFile);
+                fdErr = openRedirectFile(errorFile, appendStderr);
                 savedStderr = dup(STDERR_FILENO);
                 dup2(fdErr, STDERR_FILENO);
             }
@@ -223,10 +259,9 @@ int main() {
 
             std::string path = args[1];
 
-            // FIX 2: apply stderr redirect for cd errors
             int savedStderr = -1, fdErr = -1;
             if (redirectStderr) {
-                fdErr = openRedirectFile(errorFile);
+                fdErr = openRedirectFile(errorFile, appendStderr);
                 savedStderr = dup(STDERR_FILENO);
                 dup2(fdErr, STDERR_FILENO);
             }
@@ -268,13 +303,12 @@ int main() {
             int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fdOut = openRedirectFile(outputFile);
+                fdOut = openRedirectFile(outputFile, appendStdout);
                 savedStdout = dup(STDOUT_FILENO);
                 dup2(fdOut, STDOUT_FILENO);
             }
-            // FIX 2: apply stderr redirect for builtin
             if (redirectStderr) {
-                fdErr = openRedirectFile(errorFile);
+                fdErr = openRedirectFile(errorFile, appendStderr);
                 savedStderr = dup(STDERR_FILENO);
                 dup2(fdErr, STDERR_FILENO);
             }
@@ -307,13 +341,12 @@ int main() {
             int savedStderr = -1, fdErr = -1;
 
             if (redirectStdout) {
-                fdOut = openRedirectFile(outputFile);
+                fdOut = openRedirectFile(outputFile, appendStdout);
                 savedStdout = dup(STDOUT_FILENO);
                 dup2(fdOut, STDOUT_FILENO);
             }
-            // FIX 2: apply stderr redirect for builtin
             if (redirectStderr) {
-                fdErr = openRedirectFile(errorFile);
+                fdErr = openRedirectFile(errorFile, appendStderr);
                 savedStderr = dup(STDERR_FILENO);
                 dup2(fdErr, STDERR_FILENO);
             }
@@ -365,7 +398,6 @@ int main() {
             std::string executable = findExecutable(command);
 
             if (executable.empty()) {
-                // FIX 3: "command not found" belongs on stderr, not stdout
                 std::cerr << command
                           << ": command not found"
                           << std::endl;
@@ -385,13 +417,13 @@ int main() {
             if (pid == 0) {
 
                 if (redirectStdout) {
-                    int fd = openRedirectFile(outputFile);
+                    int fd = openRedirectFile(outputFile, appendStdout);
                     dup2(fd, STDOUT_FILENO);
                     close(fd);
                 }
 
                 if (redirectStderr) {
-                    int fd = openRedirectFile(errorFile);
+                    int fd = openRedirectFile(errorFile, appendStderr);
                     dup2(fd, STDERR_FILENO);
                     close(fd);
                 }
