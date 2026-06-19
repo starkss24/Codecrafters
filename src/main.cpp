@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <iomanip>
 
 std::vector<std::string> parseCommand(const std::string& input) {
     std::vector<std::string> tokens;
@@ -126,12 +127,44 @@ int openRedirectFile(const std::string& path, bool append) {
     return open(path.c_str(), flags, 0644);
 }
 
+// --- Background job tracking -------------------------------------------
+
+struct Job {
+    int jobNumber;
+    pid_t pid;
+    std::string command; // the original command line, e.g. "sleep 10 &"
+    std::string status;  // e.g. "Running", "Done"
+};
+
+std::vector<Job> jobList;
+int nextJobNumber = 1;
+
+// Print the jobs list in bash-like format:
+// [1]+  Running                 sleep 10 &
+void printJobs() {
+    for (size_t idx = 0; idx < jobList.size(); idx++) {
+        const Job& job = jobList[idx];
+
+        // '+' marks the most recent job (last one in the list, for now
+        // since only one job is required in this stage). '-' would mark
+        // the second-most-recent in a fuller implementation.
+        char marker = (idx == jobList.size() - 1) ? '+' : '-';
+
+        std::ostringstream line;
+        line << "[" << job.jobNumber << "]" << marker << "  ";
+
+        // Pad status to 24 characters total.
+        line << std::left << std::setw(24) << job.status;
+
+        line << job.command;
+
+        std::cout << line.str() << std::endl;
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
-
-    // Sequential job numbering for background jobs, starting at 1.
-    int nextJobNumber = 1;
 
     while (true) {
         std::cout << "$ ";
@@ -154,6 +187,20 @@ int main() {
 
         if (args.empty()) {
             continue;
+        }
+
+        // Build the display command string used for `jobs` output.
+        // This reflects the args as parsed (post tokenization, pre
+        // redirection stripping) joined with single spaces, plus a
+        // trailing " &" if this is a background job, matching the
+        // bash-style display shown in the stage examples.
+        std::string displayCommand;
+        for (size_t i = 0; i < args.size(); i++) {
+            if (i > 0) displayCommand += " ";
+            displayCommand += args[i];
+        }
+        if (runInBackground) {
+            displayCommand += " &";
         }
 
         bool redirectStdout = false;
@@ -350,9 +397,8 @@ int main() {
             }
         }
         else if (command == "jobs") {
-            // Stage requirement: register `jobs` as a builtin with an
-            // empty implementation. No background job listing yet,
-            // so this simply does nothing and returns to the prompt.
+            // List tracked background jobs that are still running.
+            printJobs();
         }
         else if (command == "type") {
 
@@ -435,7 +481,12 @@ int main() {
             pid_t pid = fork();
 
             if (pid == 0) {
-
+                // child process: by default it inherits the shell's
+                // stdout/stderr (and stdin) via fork(), so foreground
+                // AND background jobs alike print straight to the
+                // terminal unless an explicit redirection (>, >>, 2>,
+                // 2>>) was given on the command line. We only touch
+                // fds 1/2 here when the user asked for a redirect.
                 if (redirectStdout) {
                     int fd = openRedirectFile(outputFile, appendStdout);
                     dup2(fd, STDOUT_FILENO);
@@ -457,6 +508,14 @@ int main() {
                     // prompt immediately. Do NOT waitpid here.
                     std::cout << "[" << nextJobNumber << "] "
                               << pid << std::endl;
+
+                    Job job;
+                    job.jobNumber = nextJobNumber;
+                    job.pid = pid;
+                    job.command = displayCommand;
+                    job.status = "Running";
+                    jobList.push_back(job);
+
                     nextJobNumber++;
                 }
                 else {
