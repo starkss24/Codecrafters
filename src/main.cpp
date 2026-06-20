@@ -320,6 +320,129 @@ int main() {
             displayCommand += args[i];
         }
 
+        // Split on bare "|" tokens into pipeline segments. Each
+        // segment is itself a token vector (command + its own
+        // arguments/redirections), exactly like `args` was before.
+        // A line with no "|" produces a single segment equal to the
+        // whole of `args` (the normal, non-pipeline case).
+        std::vector<std::vector<std::string>> pipelineSegments;
+        {
+            std::vector<std::string> currentSegment;
+            for (const std::string& tok : args) {
+                if (tok == "|") {
+                    pipelineSegments.push_back(currentSegment);
+                    currentSegment.clear();
+                } else {
+                    currentSegment.push_back(tok);
+                }
+            }
+            pipelineSegments.push_back(currentSegment);
+        }
+
+        bool isPipeline = pipelineSegments.size() > 1;
+
+        if (isPipeline) {
+            // Each segment must resolve to an external executable;
+            // builtins are out of scope for this stage's pipelines.
+            size_t numCommands = pipelineSegments.size();
+
+            std::vector<std::string> executables(numCommands);
+            bool allFound = true;
+
+            for (size_t i = 0; i < numCommands; i++) {
+                if (pipelineSegments[i].empty()) {
+                    allFound = false;
+                    continue;
+                }
+
+                std::string exe = findExecutable(pipelineSegments[i][0]);
+                if (exe.empty()) {
+                    std::cerr << pipelineSegments[i][0]
+                              << ": command not found"
+                              << std::endl;
+                    allFound = false;
+                } else {
+                    executables[i] = exe;
+                }
+            }
+
+            if (!allFound) {
+                continue;
+            }
+
+            // Create numCommands-1 pipes connecting consecutive
+            // commands' stdout -> next command's stdin.
+            std::vector<int> pipeFds(2 * (numCommands - 1));
+            for (size_t i = 0; i + 1 < numCommands; i++) {
+                if (pipe(&pipeFds[2 * i]) == -1) {
+                    std::cerr << "pipe creation failed" << std::endl;
+                    allFound = false;
+                    break;
+                }
+            }
+
+            if (!allFound) {
+                continue;
+            }
+
+            std::vector<pid_t> pids(numCommands);
+
+            for (size_t i = 0; i < numCommands; i++) {
+                pid_t pid = fork();
+
+                if (pid == 0) {
+                    // Child: hook up stdin from the previous pipe (if
+                    // any) and stdout to the next pipe (if any), then
+                    // close ALL pipe fds (both ends, every pipe) in
+                    // the child before exec, since dup2'd copies are
+                    // what's actually used.
+                    if (i > 0) {
+                        dup2(pipeFds[2 * (i - 1)], STDIN_FILENO);
+                    }
+                    if (i + 1 < numCommands) {
+                        dup2(pipeFds[2 * i + 1], STDOUT_FILENO);
+                    }
+
+                    for (size_t k = 0; k < pipeFds.size(); k++) {
+                        close(pipeFds[k]);
+                    }
+
+                    std::vector<char*> cargs;
+                    for (auto& arg : pipelineSegments[i]) {
+                        cargs.push_back(const_cast<char*>(arg.c_str()));
+                    }
+                    cargs.push_back(nullptr);
+
+                    execv(executables[i].c_str(), cargs.data());
+                    std::exit(1);
+                }
+                else if (pid > 0) {
+                    pids[i] = pid;
+                }
+                else {
+                    std::cerr << "fork failed" << std::endl;
+                }
+            }
+
+            // Parent: close all pipe fds (it doesn't read/write any
+            // of them -- the children do), then wait for every child
+            // in the pipeline to finish.
+            for (size_t k = 0; k < pipeFds.size(); k++) {
+                close(pipeFds[k]);
+            }
+
+            for (size_t i = 0; i < numCommands; i++) {
+                waitpid(pids[i], nullptr, 0);
+            }
+
+            continue;
+        }
+
+        // Single-command path (no "|" in the input). pipelineSegments
+        // has exactly one element here, equal to args before any
+        // redirection tokens were stripped -- the rest of this loop
+        // continues to operate on `args` exactly as before.
+
         bool redirectStdout = false;
         bool redirectStderr = false;
         bool appendStdout = false;
