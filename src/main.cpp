@@ -161,22 +161,12 @@ static void printJobLine(const Job& job, char marker) {
     std::cout << line.str() << std::endl;
 }
 
-// Core reaping logic, shared by automatic pre-prompt reaping and the
-// `jobs` builtin:
-//   1. Non-blocking check (WNOHANG) of every Running job to see if it
-//      has exited.
-//   2. Any job found to have exited is marked "Done", printed exactly
-//      once (with the marker it would have had at the moment of
-//      reaping, computed from the table just before removal), and
-//      then removed from the job table.
-//
-// Markers ('+'/'-') for the Done line(s) are computed using the same
-// "most recently started" / "second most recently started" rule as
-// printJobs(), based on the job table state right before the reaped
-// jobs are removed.
-static void reapJobs() {
-    bool anyDone = false;
-
+// Non-blocking check (WNOHANG) of every Running job to see if it has
+// exited. Any job found to have exited is marked "Done" in place
+// (NOT printed, NOT removed yet -- callers decide how/whether to
+// display and remove). Jobs already "Done" from a previous check are
+// left alone.
+static void checkExitedJobs() {
     for (Job& job : jobList) {
         if (job.status == "Running") {
             int status = 0;
@@ -184,22 +174,34 @@ static void reapJobs() {
 
             if (result == job.pid && WIFEXITED(status)) {
                 job.status = "Done";
-                anyDone = true;
             }
         }
     }
+}
 
-    if (!anyDone) {
-        return;
-    }
+// Remove every job currently marked "Done" from the table.
+static void removeDoneJobs() {
+    jobList.erase(
+        std::remove_if(jobList.begin(), jobList.end(),
+            [](const Job& j) { return j.status == "Done"; }),
+        jobList.end());
+}
 
-    // Compute markers based on the full table (jobList is already
-    // sorted by job number since job numbers only increase and we
-    // append in launch order).
+// Automatic pre-prompt reaping: check for newly-exited jobs and print
+// a "Done" line for each one (and ONLY those -- Running jobs are not
+// printed here). Markers ('+'/'-') are computed from each job's
+// position in the FULL job table (the table as it stood right before
+// any removal), using the same "most recently started" / "second
+// most recently started" rule used everywhere else. After printing,
+// the newly-Done jobs are removed from the table so they don't
+// appear again.
+static void reapJobs() {
+    checkExitedJobs();
+
     size_t n = jobList.size();
 
     for (size_t idx = 0; idx < n; idx++) {
-        Job& job = jobList[idx];
+        const Job& job = jobList[idx];
 
         if (job.status != "Done") {
             continue;
@@ -215,19 +217,19 @@ static void reapJobs() {
         printJobLine(job, marker);
     }
 
-    // Remove the reaped (Done) jobs so they don't show up again.
-    jobList.erase(
-        std::remove_if(jobList.begin(), jobList.end(),
-            [](const Job& j) { return j.status == "Done"; }),
-        jobList.end());
+    removeDoneJobs();
 }
 
-// Print the jobs list in bash-like format. Reaps first (so any newly
-// completed jobs are shown as Done and removed -- using the exact
-// same logic as the automatic pre-prompt reaping), then displays
-// whatever Running jobs remain.
+// Print the jobs list in bash-like format: a SINGLE pass over the
+// full job table, in job-number order, where each job -- whether it
+// just transitioned to Done or is still Running -- is printed in its
+// natural table position. Markers are computed from each job's index
+// in the full (pre-removal) table, so a job that's still Running
+// keeps the marker it would have had even if a later/earlier job in
+// the table just got reaped. After printing, any jobs found Done
+// (just now, or already) are removed from the table.
 void printJobs() {
-    reapJobs();
+    checkExitedJobs();
 
     size_t n = jobList.size();
 
@@ -243,6 +245,8 @@ void printJobs() {
 
         printJobLine(job, marker);
     }
+
+    removeDoneJobs();
 }
 
 int main() {
