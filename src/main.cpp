@@ -138,7 +138,30 @@ struct Job {
 };
 
 std::vector<Job> jobList;
-int nextJobNumber = 1;
+
+// Compute the job number to assign to a newly launched background
+// job. Job numbers are recycled, not just incremented forever:
+//   - If the job table is empty, the next number is 1.
+//   - Otherwise, it's one more than the highest job number currently
+//     in the table (regardless of gaps left by jobs that have since
+//     been reaped).
+// This must be called AFTER any reaping that happened for this
+// prompt cycle has already removed finished jobs, so that finished
+// jobs' numbers are correctly freed up for reuse.
+static int nextJobNumber() {
+    if (jobList.empty()) {
+        return 1;
+    }
+
+    int maxNumber = 0;
+    for (const Job& job : jobList) {
+        if (job.jobNumber > maxNumber) {
+            maxNumber = job.jobNumber;
+        }
+    }
+
+    return maxNumber + 1;
+}
 
 // Format and print a single job line, bash-style:
 // [1]+  Running                 sleep 10 &
@@ -602,17 +625,17 @@ int main() {
                 if (runInBackground) {
                     // Background job: print [N] PID and return to the
                     // prompt immediately. Do NOT waitpid here.
-                    std::cout << "[" << nextJobNumber << "] "
+                    int jobNumber = nextJobNumber();
+
+                    std::cout << "[" << jobNumber << "] "
                               << pid << std::endl;
 
                     Job job;
-                    job.jobNumber = nextJobNumber;
+                    job.jobNumber = jobNumber;
                     job.pid = pid;
                     job.command = displayCommand;
                     job.status = "Running";
                     jobList.push_back(job);
-
-                    nextJobNumber++;
                 }
                 else {
                     waitpid(pid, nullptr, 0);
