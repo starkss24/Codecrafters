@@ -341,12 +341,30 @@ int main() {
 
         bool isPipeline = pipelineSegments.size() > 1;
 
+        // Builtin names recognized both for plain commands and as
+        // pipeline segments. Kept as a small helper so the pipeline
+        // path and the rest of main() agree on what counts as a
+        // builtin.
+        auto isBuiltinName = [](const std::string& name) {
+            return name == "echo" || name == "exit" || name == "type" ||
+                   name == "pwd" || name == "cd" || name == "jobs";
+        };
+
         if (isPipeline) {
-            // Each segment must resolve to an external executable;
-            // builtins are out of scope for this stage's pipelines.
+            // Each segment is either a shell builtin (echo, type,
+            // pwd, cd, jobs, exit) or must resolve to an external
+            // executable. Builtins run in their own forked child too
+            // (so the pipe plumbing is identical for every segment),
+            // but instead of execv() they run the builtin's logic
+            // directly against whatever stdin/stdout the pipe wiring
+            // set up, then exit the child. This means a pipeline
+            // builtin never mutates the real shell's state (cwd, job
+            // table, etc.) -- exactly like bash, where each pipeline
+            // stage is its own subshell.
             size_t numCommands = pipelineSegments.size();
 
             std::vector<std::string> executables(numCommands);
+            std::vector<bool> isBuiltin(numCommands, false);
             bool allFound = true;
 
             for (size_t i = 0; i < numCommands; i++) {
@@ -355,9 +373,16 @@ int main() {
                     continue;
                 }
 
-                std::string exe = findExecutable(pipelineSegments[i][0]);
+                const std::string& segCommand = pipelineSegments[i][0];
+
+                if (isBuiltinName(segCommand)) {
+                    isBuiltin[i] = true;
+                    continue;
+                }
+
+                std::string exe = findExecutable(segCommand);
                 if (exe.empty()) {
-                    std::cerr << pipelineSegments[i][0]
+                    std::cerr << segCommand
                               << ": command not found"
                               << std::endl;
                     allFound = false;
@@ -394,8 +419,8 @@ int main() {
                     // Child: hook up stdin from the previous pipe (if
                     // any) and stdout to the next pipe (if any), then
                     // close ALL pipe fds (both ends, every pipe) in
-                    // the child before exec, since dup2'd copies are
-                    // what's actually used.
+                    // the child before running the command, since
+                    // dup2'd copies are what's actually used.
                     if (i > 0) {
                         dup2(pipeFds[2 * (i - 1)], STDIN_FILENO);
                     }
@@ -405,6 +430,96 @@ int main() {
 
                     for (size_t k = 0; k < pipeFds.size(); k++) {
                         close(pipeFds[k]);
+                    }
+
+                    if (isBuiltin[i]) {
+                        // Run the builtin's logic directly in this
+                        // forked child, writing to/reading from
+                        // whatever stdin/stdout the pipe wiring just
+                        // set up above. The child exits afterward;
+                        // none of this touches the real shell's
+                        // state (cwd, job table) since it's a
+                        // separate process.
+                        const std::vector<std::string>& segArgs = pipelineSegments[i];
+                        const std::string& segCommand = segArgs[0];
+
+                        if (segCommand == "echo") {
+                            for (size_t a = 1; a < segArgs.size(); a++) {
+                                if (a > 1) {
+                                    std::cout << " ";
+                                }
+                                std::cout << segArgs[a];
+                            }
+                            std::cout << std::endl;
+                        }
+                        else if (segCommand == "pwd") {
+                            std::cout << std::filesystem::current_path().string()
+                                      << std::endl;
+                        }
+                        else if (segCommand == "cd") {
+                            if (segArgs.size() >= 2) {
+                                std::string path = segArgs[1];
+
+                                if (path == "~") {
+                                    const char* home = std::getenv("HOME");
+                                    if (home != nullptr) {
+                                        std::filesystem::current_path(home);
+                                    }
+                                }
+                                else {
+                                    std::filesystem::path target =
+                                        std::filesystem::absolute(path);
+
+                                    if (std::filesystem::exists(target) &&
+                                        std::filesystem::is_directory(target)) {
+                                        std::filesystem::current_path(target);
+                                    }
+                                    else {
+                                        std::cerr << "cd: "
+                                                  << path
+                                                  << ": No such file or directory"
+                                                  << std::endl;
+                                    }
+                                }
+                            }
+                        }
+                        else if (segCommand == "jobs") {
+                            printJobs();
+                        }
+                        else if (segCommand == "type") {
+                            if (segArgs.size() >= 2) {
+                                std::string target = segArgs[1];
+
+                                if (isBuiltinName(target)) {
+                                    std::cout << target
+                                              << " is a shell builtin"
+                                              << std::endl;
+                                }
+                                else {
+                                    std::string targetExe = findExecutable(target);
+
+                                    if (!targetExe.empty()) {
+                                        std::cout << target
+                                                  << " is "
+                                                  << targetExe
+                                                  << std::endl;
+                                    }
+                                    else {
+                                        std::cout << target
+                                                  << ": not found"
+                                                  << std::endl;
+                                    }
+                                }
+                            }
+                        }
+                        else if (segCommand == "exit") {
+                            // `exit` as a pipeline segment just ends
+                            // this child (it cannot terminate the
+                            // real shell process from here).
+                        }
+
+                        std::cout.flush();
+                        std::exit(0);
                     }
 
                     std::vector<char*> cargs;
